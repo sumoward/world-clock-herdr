@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
 """World Clock for Pi Swarm / Herdr / tmux.
 Usage:
-  world-clock                 one line, FT colours (for tmux status-right)
+  world-clock                 one line, FT colours (ANSI)
+  world-clock --tmux          one line, FT colours (tmux #[bg=...,fg=...] format)
   world-clock --plain         one line, no colour (Herdr status / logs)
-  world-clock --watch [secs]  standalone terminal clock, refreshes
+  world-clock --json          JSON snapshot
+  world-clock --watch [secs]  standalone terminal clock, refreshes (default 1s)
 Config: $XDG_CONFIG_HOME/world-clock/config.json (or ~/.config/...)
   {"hour12": false, "showSeconds": false, "theme": "auto|light|dark",
    "zones": [{"zone": "Asia/Kolkata", "label": "Bangalore"}, ...]}
 Defaults Bangalore, Dublin, New York. Toronto: America/Toronto.
-Theme auto: dark unless COLORFGBG background is light. Stdlib only."""
+Theme auto: dark unless COLORFGBG background is light. Respects NO_COLOR. Stdlib only."""
 import json, os, sys, time
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+VERSION = "1.0.1"
 
 DEFAULTS = {"hour12": False, "showSeconds": False, "theme": "auto", "zones": [
     {"zone": "Asia/Kolkata", "label": "Bangalore"},
     {"zone": "Europe/Dublin", "label": "Dublin"},
     {"zone": "America/New_York", "label": "New York"}]}
+
 # FT palettes: light = salmon/ink/claret/teal; dark = ink ground, salmon text.
 PALETTES = {
     "light": {"bg": "48;2;255;241;229", "ink": "38;2;51;48;46",
@@ -25,24 +30,57 @@ PALETTES = {
              "claret": "38;2;229;107;140", "teal": "38;2;77;182;192"},
 }
 
-def load_config():
+TMUX_PALETTES = {
+    "light": {"bg": "#fff1e5", "ink": "#33302e",
+              "claret": "#990f3d", "teal": "#0d7680"},
+    "dark": {"bg": "#1a1817", "ink": "#f2e8dd",
+             "claret": "#e56b8c", "teal": "#4db6c0"},
+}
+
+
+def default_zones():
+    return [dict(z) for z in DEFAULTS["zones"]]
+
+
+def config_path():
     base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "world-clock", "config.json")
+
+
+def load_config(path=None):
+    path = path or config_path()
     try:
-        with open(os.path.join(base, "world-clock", "config.json")) as f:
-            cfg = {**DEFAULTS, **json.load(f)}
+        with open(path) as f:
+            raw = json.load(f)
+        if not isinstance(raw, dict):
+            raw = {}
+        cfg = {**DEFAULTS, **raw}
     except (OSError, ValueError):
         cfg = dict(DEFAULTS)
+    raw_zones = cfg.get("zones")
     zones = []
-    for z in cfg.get("zones") or []:
-        try:
-            ZoneInfo(z["zone"]); zones.append(
-                {"zone": z["zone"], "label": str(z.get("label") or z["zone"])[:24]})
-        except (KeyError, TypeError, ZoneInfoNotFoundError):
-            pass
-    cfg["zones"] = zones or DEFAULTS["zones"]
+    if isinstance(raw_zones, list):
+        for z in raw_zones:
+            if not isinstance(z, dict):
+                continue
+            zone_name = z.get("zone")
+            if not isinstance(zone_name, str) or not zone_name.strip():
+                continue
+            try:
+                ZoneInfo(zone_name)
+                zones.append({
+                    "zone": zone_name,
+                    "label": str(z.get("label") or zone_name)[:24],
+                })
+            except (KeyError, TypeError, ValueError, ZoneInfoNotFoundError):
+                pass
+    cfg["zones"] = zones or default_zones()
+    cfg["hour12"] = bool(cfg.get("hour12", False))
+    cfg["showSeconds"] = bool(cfg.get("showSeconds", False))
     if cfg.get("theme") not in ("auto", "light", "dark"):
         cfg["theme"] = "auto"
     return cfg
+
 
 def resolve_theme(cfg):
     if cfg["theme"] in ("light", "dark"):
@@ -52,6 +90,7 @@ def resolve_theme(cfg):
         return "light"
     return "dark"  # Herdr/tmux review panes are dark by default
 
+
 def clocks(now, cfg):
     out = []
     for z in cfg["zones"]:
@@ -60,18 +99,29 @@ def clocks(now, cfg):
         if cfg["showSeconds"]:
             pattern += ":%S"
         text = local.strftime(pattern) + (local.strftime(" %p") if cfg["hour12"] else "")
-        out.append({"label": z["label"], "time": text,
+        out.append({"label": z["label"], "zone": z["zone"], "time": text,
                     "day": local.strftime("%a %d %b"),
+                    "offset": "UTC" + local.strftime("%z")[:3] + ":" + local.strftime("%z")[3:],
                     "daytime": 7 <= local.hour < 19})
     return out
 
-def line(now=None, cfg=None, colour=True):
+
+def line(now=None, cfg=None, colour=True, fmt="ansi"):
     cfg = cfg or load_config()
     now = now or datetime.now(tz=ZoneInfo("UTC"))
     cs = clocks(now, cfg)
-    if not colour:
+    if not colour or fmt == "plain" or (fmt == "ansi" and os.environ.get("NO_COLOR")):
         return "  ·  ".join(f'{c["label"]} {c["time"]}' for c in cs)
-    p = PALETTES[resolve_theme(cfg)]
+    theme = resolve_theme(cfg)
+    if fmt == "tmux":
+        p = TMUX_PALETTES[theme]
+        seg = []
+        for c in cs:
+            accent = p["claret"] if c["daytime"] else p["teal"]
+            seg.append(f'#[bg={p["bg"]},fg={p["ink"]}] {c["label"]} '
+                       f'#[fg={accent}]{c["time"]}#[fg={p["ink"]}] ')
+        return f'#[bg={p["bg"]},fg={p["ink"]}]' + "·".join(seg) + "#[default]"
+    p = PALETTES[theme]
     seg = []
     for c in cs:
         accent = p["claret"] if c["daytime"] else p["teal"]
@@ -79,28 +129,56 @@ def line(now=None, cfg=None, colour=True):
                    f'\x1b[{accent}m{c["time"]}\x1b[{p["ink"]}m ')
     return "\x1b[" + p["bg"] + "m" + "·".join(seg) + "\x1b[0m"
 
+
 def watch(interval=1):
-    cfg = load_config()
+    interval = max(0.25, float(interval))
+    sys.stdout.write("\x1b[?25l")
+    sys.stdout.flush()
     try:
         while True:
+            cfg = load_config()
             now = datetime.now(tz=ZoneInfo("UTC"))
+            cs = clocks(now, cfg)
+            pad = max((len(c["label"]) for c in cs), default=12)
             p = PALETTES[resolve_theme(cfg)]
             rows = [f'\x1b[{p["bg"]};{p["ink"]}m World Clock \x1b[0m']
-            for c in clocks(now, cfg):
+            for c in cs:
                 accent = p["claret"] if c["daytime"] else p["teal"]
-                rows.append(f'\x1b[{p["bg"]};{p["ink"]}m {c["label"]:<12} '
+                rows.append(f'\x1b[{p["bg"]};{p["ink"]}m {c["label"]:<{pad}} '
                             f'\x1b[{accent}m{c["time"]}\x1b[{p["ink"]}m  {c["day"]} \x1b[0m')
             sys.stdout.write("\x1b[H\x1b[2J" + "\n".join(rows) + "\n")
-            sys.stdout.flush(); time.sleep(interval)
+            sys.stdout.flush()
+            time.sleep(interval)
     except KeyboardInterrupt:
         pass
+    finally:
+        sys.stdout.write("\x1b[?25h\x1b[0m")
+        sys.stdout.flush()
+
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    if args == ["--plain"]:
-        print(line(colour=False))
+    if args in (["-h"], ["--help"]):
+        print(__doc__)
+    elif args in (["-v"], ["--version"]):
+        print(f"world-clock {VERSION}")
+    elif args in (["--plain"], ["--no-color"], ["--no-colour"]):
+        print(line(colour=False, fmt="plain"))
+    elif args == ["--tmux"]:
+        print(line(colour=True, fmt="tmux"))
+    elif args == ["--json"]:
+        cfg = load_config()
+        now = datetime.now(tz=ZoneInfo("UTC"))
+        print(json.dumps({"theme": resolve_theme(cfg), "clocks": clocks(now, cfg)}))
     elif args[:1] == ["--watch"]:
-        watch(int(args[1]) if len(args) > 1 else 1)
+        if len(args) > 1:
+            try:
+                interval = float(args[1])
+            except ValueError:
+                sys.exit(f"world-clock: invalid watch interval: {args[1]!r}")
+        else:
+            interval = 1
+        watch(interval)
     elif args in ([], ["--colour"], ["--color"]):
         print(line())
     else:
