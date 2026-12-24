@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""World Clock for Pi Swarm / Herdr / tmux.
+Usage:
+  world-clock                 one line, FT colours (for tmux status-right)
+  world-clock --plain         one line, no colour (Herdr status / logs)
+  world-clock --watch [secs]  standalone terminal clock, refreshes
+Config: $XDG_CONFIG_HOME/world-clock/config.json (or ~/.config/...)
+  {"hour12": false, "showSeconds": false, "theme": "auto|light|dark",
+   "zones": [{"zone": "Asia/Kolkata", "label": "Bangalore"}, ...]}
+Defaults Bangalore, Dublin, New York. Toronto: America/Toronto.
+Theme auto: dark unless COLORFGBG background is light. Stdlib only."""
+import json, os, sys, time
+from datetime import datetime
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+DEFAULTS = {"hour12": False, "showSeconds": False, "theme": "auto", "zones": [
+    {"zone": "Asia/Kolkata", "label": "Bangalore"},
+    {"zone": "Europe/Dublin", "label": "Dublin"},
+    {"zone": "America/New_York", "label": "New York"}]}
+# FT palettes: light = salmon/ink/claret/teal; dark = ink ground, salmon text.
+PALETTES = {
+    "light": {"bg": "48;2;255;241;229", "ink": "38;2;51;48;46",
+              "claret": "38;2;153;15;61", "teal": "38;2;13;118;128"},
+    "dark": {"bg": "48;2;26;24;23", "ink": "38;2;242;232;221",
+             "claret": "38;2;229;107;140", "teal": "38;2;77;182;192"},
+}
+
+def load_config():
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    try:
+        with open(os.path.join(base, "world-clock", "config.json")) as f:
+            cfg = {**DEFAULTS, **json.load(f)}
+    except (OSError, ValueError):
+        cfg = dict(DEFAULTS)
+    zones = []
+    for z in cfg.get("zones") or []:
+        try:
+            ZoneInfo(z["zone"]); zones.append(
+                {"zone": z["zone"], "label": str(z.get("label") or z["zone"])[:24]})
+        except (KeyError, TypeError, ZoneInfoNotFoundError):
+            pass
+    cfg["zones"] = zones or DEFAULTS["zones"]
+    if cfg.get("theme") not in ("auto", "light", "dark"):
+        cfg["theme"] = "auto"
+    return cfg
+
+def resolve_theme(cfg):
+    if cfg["theme"] in ("light", "dark"):
+        return cfg["theme"]
+    parts = os.environ.get("COLORFGBG", "").split(";")
+    if parts and parts[-1].isdigit() and int(parts[-1]) >= 7:
+        return "light"
+    return "dark"  # Herdr/tmux review panes are dark by default
+
+def clocks(now, cfg):
+    out = []
+    for z in cfg["zones"]:
+        local = now.astimezone(ZoneInfo(z["zone"]))
+        pattern = "%I:%M" if cfg["hour12"] else "%H:%M"
+        if cfg["showSeconds"]:
+            pattern += ":%S"
+        text = local.strftime(pattern) + (local.strftime(" %p") if cfg["hour12"] else "")
+        out.append({"label": z["label"], "time": text,
+                    "day": local.strftime("%a %d %b"),
+                    "daytime": 7 <= local.hour < 19})
+    return out
+
+def line(now=None, cfg=None, colour=True):
+    cfg = cfg or load_config()
+    now = now or datetime.now(tz=ZoneInfo("UTC"))
+    cs = clocks(now, cfg)
+    if not colour:
+        return "  ·  ".join(f'{c["label"]} {c["time"]}' for c in cs)
+    p = PALETTES[resolve_theme(cfg)]
+    seg = []
+    for c in cs:
+        accent = p["claret"] if c["daytime"] else p["teal"]
+        seg.append(f'\x1b[{p["bg"]};{p["ink"]}m {c["label"]} '
+                   f'\x1b[{accent}m{c["time"]}\x1b[{p["ink"]}m ')
+    return "\x1b[" + p["bg"] + "m" + "·".join(seg) + "\x1b[0m"
+
+def watch(interval=1):
+    cfg = load_config()
+    try:
+        while True:
+            now = datetime.now(tz=ZoneInfo("UTC"))
+            p = PALETTES[resolve_theme(cfg)]
+            rows = [f'\x1b[{p["bg"]};{p["ink"]}m World Clock \x1b[0m']
+            for c in clocks(now, cfg):
+                accent = p["claret"] if c["daytime"] else p["teal"]
+                rows.append(f'\x1b[{p["bg"]};{p["ink"]}m {c["label"]:<12} '
+                            f'\x1b[{accent}m{c["time"]}\x1b[{p["ink"]}m  {c["day"]} \x1b[0m')
+            sys.stdout.write("\x1b[H\x1b[2J" + "\n".join(rows) + "\n")
+            sys.stdout.flush(); time.sleep(interval)
+    except KeyboardInterrupt:
+        pass
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if args == ["--plain"]:
+        print(line(colour=False))
+    elif args[:1] == ["--watch"]:
+        watch(int(args[1]) if len(args) > 1 else 1)
+    elif args in ([], ["--colour"], ["--color"]):
+        print(line())
+    else:
+        sys.exit(__doc__)
