@@ -7,7 +7,7 @@
 set -g status-interval 5
 set -g status-right-length 80
 # FT salmon ground in light terminals; script picks dark palette via
-# theme config / COLORFGBG. Use --plain if your bar strips ANSI.
-set -g status-right '#(~/.local/bin/world-clock) #[fg=#990f3d]%a %d %b'
+# theme config / COLORFGBG. Use --plain if you prefer unstyled text.
+set -g status-right '#(~/.local/bin/world-clock --tmux) #[fg=#990f3d]%a %d %b'
 # Standalone pane (Herdr split / tmux pane):
 #   ~/.local/bin/world-clock --watch
