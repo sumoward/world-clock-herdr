@@ -24,6 +24,7 @@ import shutil
 import signal
 import sys
 import time
+import unicodedata
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -272,14 +273,23 @@ def _parse_interval(value):
     return interval
 
 
+def _display_width(text):
+    width = 0
+    for ch in text:
+        if unicodedata.combining(ch) or unicodedata.category(ch) == "Cf":
+            continue
+        width += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return width
+
+
 def _render_watch_frame(now, cfg, colour=True, cols=None):
     cs = clocks(now, cfg)
-    pad = max((len(c["label"]) for c in cs), default=12)
+    pad = max((_display_width(c["label"]) for c in cs), default=12)
     if cols is None:
         cols = shutil.get_terminal_size(fallback=(80, 24)).columns
-    max_time = max((len(c["time"]) for c in cs), default=5)
-    max_day = max((len(c["day"]) for c in cs), default=10)
-    max_offset = max((len(c["offset"]) for c in cs), default=9)
+    max_time = max((_display_width(c["time"]) for c in cs), default=5)
+    max_day = max((_display_width(c["day"]) for c in cs), default=10)
+    max_offset = max((_display_width(c["offset"]) for c in cs), default=9)
     use_colour = colour and not os.environ.get("NO_COLOR")
     # 1 leading space + label + 1 space + time (+ 1 trailing space in coloured mode)
     base_width = 1 + pad + 1 + max_time + (1 if use_colour else 0)
@@ -288,24 +298,26 @@ def _render_watch_frame(now, cfg, colour=True, cols=None):
     if not use_colour:
         rows = ["World Clock"]
         for c in cs:
+            spaces = " " * (pad - _display_width(c["label"]))
             tail = ""
             if show_day:
                 tail += f'  {c["day"]}'
             if show_offset:
                 tail += f'  {c["offset"]}'
-            rows.append(f' {c["label"]:<{pad}} {c["time"]}{tail}')
+            rows.append(f' {c["label"]}{spaces} {c["time"]}{tail}')
         return rows
     p = PALETTES[resolve_theme(cfg)]
     rows = [f'\x1b[{p["bg"]};{p["ink"]}m World Clock \x1b[0m']
     for c in cs:
         accent = p["claret"] if c["daytime"] else p["teal"]
+        spaces = " " * (pad - _display_width(c["label"]))
         tail = ""
         if show_day:
             tail += f'  {c["day"]}'
         if show_offset:
             tail += f'  {c["offset"]}'
         rows.append(
-            f'\x1b[{p["bg"]};{p["ink"]}m {c["label"]:<{pad}} '
+            f'\x1b[{p["bg"]};{p["ink"]}m {c["label"]}{spaces} '
             f'\x1b[{accent}m{c["time"]}\x1b[{p["ink"]}m{tail} \x1b[0m'
         )
     return rows
@@ -314,8 +326,8 @@ def _render_watch_frame(now, cfg, colour=True, cols=None):
 def _format_watch_screen(rows, cols):
     lines = []
     for row in rows:
-        vis_len = len(re.sub(r"\x1b\[[0-9;]*m", "", row))
-        lines.append(row + ("\x1b[K" if vis_len < cols else ""))
+        vis_width = _display_width(re.sub(r"\x1b\[[0-9;]*m", "", row))
+        lines.append(row + ("\x1b[K" if vis_width < cols else ""))
     return "\x1b[H" + "\n".join(lines) + "\n\x1b[J"
 
 

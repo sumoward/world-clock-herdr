@@ -234,6 +234,28 @@ class TestHerdrClock(unittest.TestCase):
         self.assertIn(" Bangalore 17:30\n", screen)
         self.assertNotIn(" Bangalore 17:30\x1b[K", screen)
 
+    def test_watch_unicode_display_width(self):
+        noon = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
+        # Combining mark: "Sa\u0303o" has len 4 but display width 3
+        comb_cfg = {
+            **wc.DEFAULTS,
+            "zones": [{"zone": "America/Sao_Paulo", "label": "Sa\u0303o"}],
+        }
+        # base_width = 1 + 3 + 1 + 5 = 10; + 2 + 10 (day) = 22; needs cols > 22 -> 23
+        rows_comb = wc._render_watch_frame(noon, comb_cfg, colour=False, cols=23)
+        self.assertIn("Thu 24 Dec", rows_comb[1])
+        self.assertEqual(wc._display_width(rows_comb[1]), 22)
+
+        # Double-width CJK: "東京東京東京" has len 6 but display width 12
+        cjk_cfg = {
+            **wc.DEFAULTS,
+            "zones": [{"zone": "Asia/Tokyo", "label": "東京東京東京"}],
+        }
+        # base_width = 1 + 12 + 1 + 5 = 19; + 2 + 10 (day) = 31; at 28 cols day must be omitted
+        rows_cjk = wc._render_watch_frame(noon, cjk_cfg, colour=False, cols=28)
+        self.assertNotIn("Thu 24 Dec", rows_cjk[1])
+        self.assertLess(wc._display_width(rows_cjk[1]), 28)
+
     def test_watch_rejects_invalid_intervals(self):
         for bad in (0, -1, float("nan"), float("inf"), float("-inf")):
             with self.assertRaises(ValueError):
