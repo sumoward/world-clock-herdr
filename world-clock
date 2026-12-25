@@ -19,6 +19,7 @@ import argparse
 import json
 import math
 import os
+import shutil
 import signal
 import sys
 import time
@@ -270,22 +271,41 @@ def _parse_interval(value):
     return interval
 
 
-def _render_watch_frame(now, cfg, colour=True):
+def _render_watch_frame(now, cfg, colour=True, cols=None):
     cs = clocks(now, cfg)
     pad = max((len(c["label"]) for c in cs), default=12)
+    if cols is None:
+        cols = shutil.get_terminal_size(fallback=(80, 24)).columns
+    max_time = max((len(c["time"]) for c in cs), default=5)
+    max_day = max((len(c["day"]) for c in cs), default=10)
+    max_offset = max((len(c["offset"]) for c in cs), default=9)
+    # 1 leading space + label + 1 space + time + 1 trailing space
+    base_width = 1 + pad + 1 + max_time + 1
+    show_day = cols >= base_width + 2 + max_day
+    show_offset = show_day and cols >= base_width + 2 + max_day + 2 + max_offset
     use_colour = colour and not os.environ.get("NO_COLOR")
     if not use_colour:
         rows = ["World Clock"]
         for c in cs:
-            rows.append(f' {c["label"]:<{pad}} {c["time"]}  {c["day"]}  {c["offset"]}')
+            tail = ""
+            if show_day:
+                tail += f'  {c["day"]}'
+            if show_offset:
+                tail += f'  {c["offset"]}'
+            rows.append(f' {c["label"]:<{pad}} {c["time"]}{tail}')
         return rows
     p = PALETTES[resolve_theme(cfg)]
     rows = [f'\x1b[{p["bg"]};{p["ink"]}m World Clock \x1b[0m']
     for c in cs:
         accent = p["claret"] if c["daytime"] else p["teal"]
+        tail = ""
+        if show_day:
+            tail += f'  {c["day"]}'
+        if show_offset:
+            tail += f'  {c["offset"]}'
         rows.append(
             f'\x1b[{p["bg"]};{p["ink"]}m {c["label"]:<{pad}} '
-            f'\x1b[{accent}m{c["time"]}\x1b[{p["ink"]}m  {c["day"]}  {c["offset"]} \x1b[0m'
+            f'\x1b[{accent}m{c["time"]}\x1b[{p["ink"]}m{tail} \x1b[0m'
         )
     return rows
 

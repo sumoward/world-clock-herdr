@@ -202,6 +202,29 @@ class TestHerdrClock(unittest.TestCase):
         self.assertIn("\x1b[?25h", buf2.getvalue())
         self.assertEqual(signal.getsignal(signal.SIGTERM), orig_handler)
 
+    def test_watch_responsive_columns(self):
+        noon = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
+        cfg = dict(wc.DEFAULTS)
+
+        # Wide terminal (80 cols): includes day and UTC offset
+        wide = wc._render_watch_frame(noon, cfg, colour=False, cols=80)
+        self.assertIn("UTC+05:30", wide[1])
+        self.assertIn("Thu 24 Dec", wide[1])
+
+        # Narrow 34-column split: keeps day, drops UTC offset so rows do not wrap
+        narrow = wc._render_watch_frame(noon, cfg, colour=False, cols=34)
+        self.assertIn("Thu 24 Dec", narrow[1])
+        self.assertNotIn("UTC+05:30", narrow[1])
+        for row in narrow:
+            self.assertLessEqual(len(row), 34)
+
+        # Very narrow 20-column split: keeps label and time only
+        tiny = wc._render_watch_frame(noon, cfg, colour=False, cols=20)
+        self.assertNotIn("Thu 24 Dec", tiny[1])
+        self.assertIn("Bangalore 17:30", tiny[1])
+        for row in tiny:
+            self.assertLessEqual(len(row), 20)
+
     def test_watch_rejects_invalid_intervals(self):
         for bad in (0, -1, float("nan"), float("inf"), float("-inf")):
             with self.assertRaises(ValueError):
