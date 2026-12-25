@@ -1,15 +1,5 @@
-# Publish
+# Publish World Clock for Herdr
 
-## World Clock for JetBrains
-JetBrains Marketplace vendor account, upload signed zip, moderation (or tag `v*` to trigger the Release workflow).
+Distribute World Clock for Herdr through [GitHub Releases](https://github.com/sumoward/world-clock-herdr/releases) only. There is no external marketplace. The latest release can be older than the code on `main`.
 
-## World Clock for Chrome
-Chrome Web Store developer account ($5 one-off), zip repo root, submit.
-
-## World Clock for Omarchy
-Push repo with `preview.png`, then file an `omacom/omarchy-plugin-marketplace` submission issue.
-
-## World Clock for Herdr / Pi Swarm
-GitHub repo + release; no external marketplace.
-
-[Home](Home) · [Install](Install) · [Configure](Configure) · [Publish](Publish)
+For release steps, see the [publish guide](https://github.com/sumoward/world-clock-herdr/blob/main/docs/publish.md).
