@@ -3,7 +3,7 @@
 # Install first:
 #   mkdir -p ~/.local/bin ~/.config/world-clock
 #   cp world-clock ~/.local/bin/ && chmod +x ~/.local/bin/world-clock
-#   cp config.default.json ~/.config/world-clock/config.json
+#   [ -f ~/.config/world-clock/config.json ] || cp config.default.json ~/.config/world-clock/config.json
 set -g status-interval 5
 set -g status-right-length 100
 # FT salmon ground in light terminals; script picks dark palette via

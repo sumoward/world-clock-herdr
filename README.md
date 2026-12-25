@@ -10,7 +10,7 @@ Financial Times palette: light (salmon `#fff1e5`, ink `#33302e`, claret `#990f3d
 ```sh
 mkdir -p ~/.local/bin ~/.config/world-clock
 cp world-clock ~/.local/bin/ && chmod +x ~/.local/bin/world-clock
-cp config.default.json ~/.config/world-clock/config.json
+[ -f ~/.config/world-clock/config.json ] || cp config.default.json ~/.config/world-clock/config.json
 ```
 Paste `tmux.conf.snippet` into `~/.tmux.conf` for tmux / Herdr status bars.
 
