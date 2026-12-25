@@ -225,6 +225,15 @@ class TestHerdrClock(unittest.TestCase):
         for row in tiny:
             self.assertLessEqual(len(row), 20)
 
+        # Very narrow 16-column plain split: exact-width rows must not get \x1b[K
+        # (on deferred-wrap terminals, \x1b[K in the last column erases the final digit)
+        exact = wc._render_watch_frame(noon, cfg, colour=False, cols=16)
+        self.assertEqual(len(exact[1]), 16)
+        screen = wc._format_watch_screen(exact, cols=16)
+        self.assertIn("World Clock\x1b[K\n", screen)
+        self.assertIn(" Bangalore 17:30\n", screen)
+        self.assertNotIn(" Bangalore 17:30\x1b[K", screen)
+
     def test_watch_rejects_invalid_intervals(self):
         for bad in (0, -1, float("nan"), float("inf"), float("-inf")):
             with self.assertRaises(ValueError):

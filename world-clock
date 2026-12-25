@@ -19,6 +19,7 @@ import argparse
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import sys
@@ -279,11 +280,11 @@ def _render_watch_frame(now, cfg, colour=True, cols=None):
     max_time = max((len(c["time"]) for c in cs), default=5)
     max_day = max((len(c["day"]) for c in cs), default=10)
     max_offset = max((len(c["offset"]) for c in cs), default=9)
-    # 1 leading space + label + 1 space + time + 1 trailing space
-    base_width = 1 + pad + 1 + max_time + 1
-    show_day = cols >= base_width + 2 + max_day
-    show_offset = show_day and cols >= base_width + 2 + max_day + 2 + max_offset
     use_colour = colour and not os.environ.get("NO_COLOR")
+    # 1 leading space + label + 1 space + time (+ 1 trailing space in coloured mode)
+    base_width = 1 + pad + 1 + max_time + (1 if use_colour else 0)
+    show_day = cols > base_width + 2 + max_day
+    show_offset = show_day and cols > base_width + 2 + max_day + 2 + max_offset
     if not use_colour:
         rows = ["World Clock"]
         for c in cs:
@@ -310,6 +311,14 @@ def _render_watch_frame(now, cfg, colour=True, cols=None):
     return rows
 
 
+def _format_watch_screen(rows, cols):
+    lines = []
+    for row in rows:
+        vis_len = len(re.sub(r"\x1b\[[0-9;]*m", "", row))
+        lines.append(row + ("\x1b[K" if vis_len < cols else ""))
+    return "\x1b[H" + "\n".join(lines) + "\n\x1b[J"
+
+
 def watch(interval=1, cfg_path=None, overrides=None, colour=True):
     interval = float(interval)
     if not math.isfinite(interval) or interval <= 0:
@@ -328,8 +337,9 @@ def watch(interval=1, cfg_path=None, overrides=None, colour=True):
         while True:
             cfg = apply_overrides(load_config(cfg_path), overrides)
             now = datetime.now(timezone.utc)
-            rows = _render_watch_frame(now, cfg, colour=colour)
-            frame = "\x1b[H" + "\n".join(row + "\x1b[K" for row in rows) + "\n\x1b[J"
+            cols = shutil.get_terminal_size(fallback=(80, 24)).columns
+            rows = _render_watch_frame(now, cfg, colour=colour, cols=cols)
+            frame = _format_watch_screen(rows, cols)
             sys.stdout.write(frame)
             sys.stdout.flush()
             time.sleep(interval)
