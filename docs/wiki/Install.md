@@ -1,15 +1,7 @@
-# Install
+# Install World Clock for Herdr
 
-## World Clock for JetBrains
-JDK 21; `./gradlew buildPlugin test`. Install zip via Settings > Plugins > Install Plugin from Disk.
+You need Python 3 and the system IANA time zone database. From a checkout or an extracted [GitHub release](https://github.com/sumoward/world-clock-herdr/releases), install the script in `~/.local/bin`. To start from the sample config without overwriting your own, follow the copy commands in the [install guide](https://github.com/sumoward/world-clock-herdr/blob/main/docs/install.md). The config file is optional.
 
-## World Clock for Chrome
-`chrome://extensions` > Developer mode > Load unpacked > repo root. Tests: `node --test tests/clock.test.mjs`.
-
-## World Clock for Omarchy
-Copy to Omarchy plugins dir, enable `sumoward.world-clock`. Capture real `preview.png` on Omarchy before submission. Tests: `python3 -m unittest discover -s tests`.
-
-## World Clock for Herdr / Pi Swarm
-Copy `world-clock` to `~/.local/bin/` and paste `tmux.conf.snippet` into `~/.tmux.conf`. Tests: `python3 -m unittest discover -s tests`.
-
-[Home](Home) · [Install](Install) · [Configure](Configure) · [Publish](Publish)
+- **Herdr text status:** set the status command to `~/.local/bin/world-clock --plain`.
+- **tmux status bar:** use [`tmux.conf.snippet`](https://github.com/sumoward/world-clock-herdr/blob/main/tmux.conf.snippet) in `~/.tmux.conf`. It calls `world-clock --tmux`.
+- **Standalone clock:** run `~/.local/bin/world-clock --watch` in a Herdr split, tmux pane or terminal. It refreshes every second by default; `~/.local/bin/world-clock --watch 2 --plain` refreshes every two seconds without colour. Press Ctrl+C to stop.
