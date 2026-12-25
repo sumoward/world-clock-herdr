@@ -234,6 +234,11 @@ class TestHerdrClock(unittest.TestCase):
         self.assertIn(" Bangalore 17:30\n", screen)
         self.assertNotIn(" Bangalore 17:30\x1b[K", screen)
 
+        # Wrapped row ending mid-line (16 chars in 10-col pane -> 6 chars on line 2)
+        # MUST still get \x1b[K to clear stale text on the wrapped line
+        wrapped_screen = wc._format_watch_screen(exact, cols=10)
+        self.assertIn(" Bangalore 17:30\x1b[K\n", wrapped_screen)
+
     def test_watch_unicode_display_width(self):
         noon = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
         # Combining mark: "Sa\u0303o" has len 4 but display width 3
