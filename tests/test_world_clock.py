@@ -246,8 +246,8 @@ class TestHerdrClock(unittest.TestCase):
             **wc.DEFAULTS,
             "zones": [{"zone": "America/Sao_Paulo", "label": "Sa\u0303o"}],
         }
-        # base_width = 1 + 3 + 1 + 5 = 10; + 2 + 10 (day) = 22; needs cols > 22 -> 23
-        rows_comb = wc._render_watch_frame(noon, comb_cfg, colour=False, cols=23)
+        # base_width = 1 + 3 + 1 + 5 = 10; + 2 + 10 (day) = 22 -> exact fit at 22 cols
+        rows_comb = wc._render_watch_frame(noon, comb_cfg, colour=False, cols=22)
         self.assertIn("Thu 24 Dec", rows_comb[1])
         self.assertEqual(wc._display_width(rows_comb[1]), 22)
 

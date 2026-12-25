@@ -293,8 +293,8 @@ def _render_watch_frame(now, cfg, colour=True, cols=None):
     use_colour = colour and not os.environ.get("NO_COLOR")
     # 1 leading space + label + 1 space + time (+ 1 trailing space in coloured mode)
     base_width = 1 + pad + 1 + max_time + (1 if use_colour else 0)
-    show_day = cols > base_width + 2 + max_day
-    show_offset = show_day and cols > base_width + 2 + max_day + 2 + max_offset
+    show_day = cols >= base_width + 2 + max_day
+    show_offset = show_day and cols >= base_width + 2 + max_day + 2 + max_offset
     if not use_colour:
         rows = ["World Clock"]
         for c in cs:
