@@ -276,7 +276,7 @@ def _parse_interval(value):
 def _display_width(text):
     width = 0
     for ch in text:
-        if unicodedata.combining(ch) or unicodedata.category(ch) == "Cf":
+        if unicodedata.category(ch) in ("Mn", "Me", "Cf"):
             continue
         width += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
     return width

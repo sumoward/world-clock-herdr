@@ -251,6 +251,9 @@ class TestHerdrClock(unittest.TestCase):
         self.assertIn("Thu 24 Dec", rows_comb[1])
         self.assertEqual(wc._display_width(rows_comb[1]), 22)
 
+        # Zero-width variation selector (category Mn, combining class 0) must have width 0
+        self.assertEqual(wc._display_width("A\ufe0f"), 1)
+
         # Double-width CJK: "東京東京東京" has len 6 but display width 12
         cjk_cfg = {
             **wc.DEFAULTS,
