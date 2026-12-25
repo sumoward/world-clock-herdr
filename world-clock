@@ -1,40 +1,75 @@
 #!/usr/bin/env python3
 """World Clock for Pi Swarm / Herdr / tmux.
+
 Usage:
   world-clock                 one line, FT colours (ANSI)
   world-clock --tmux          one line, FT colours (tmux #[bg=...,fg=...] format)
   world-clock --plain         one line, no colour (Herdr status / logs)
   world-clock --json          JSON snapshot
   world-clock --watch [secs]  standalone terminal clock, refreshes (default 1s)
+  world-clock --check-config  validate config file and exit
+
 Config: $XDG_CONFIG_HOME/world-clock/config.json (or ~/.config/...)
   {"hour12": false, "showSeconds": false, "theme": "auto|light|dark",
    "zones": [{"zone": "Asia/Kolkata", "label": "Bangalore"}, ...]}
-Defaults Bangalore, Dublin, New York. Toronto: America/Toronto.
-Theme auto: dark unless COLORFGBG background is light. Respects NO_COLOR. Stdlib only."""
-import json, os, sys, time
-from datetime import datetime
+Defaults: Bangalore, Dublin, New York (Toronto: America/Toronto).
+Theme auto: dark unless COLORFGBG background is light. Respects NO_COLOR. Stdlib only.
+"""
+import argparse
+import json
+import math
+import os
+import re
+import shutil
+import signal
+import sys
+import time
+import unicodedata
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 
-DEFAULTS = {"hour12": False, "showSeconds": False, "theme": "auto", "zones": [
-    {"zone": "Asia/Kolkata", "label": "Bangalore"},
-    {"zone": "Europe/Dublin", "label": "Dublin"},
-    {"zone": "America/New_York", "label": "New York"}]}
+DEFAULTS = {
+    "hour12": False,
+    "showSeconds": False,
+    "theme": "auto",
+    "zones": [
+        {"zone": "Asia/Kolkata", "label": "Bangalore"},
+        {"zone": "Europe/Dublin", "label": "Dublin"},
+        {"zone": "America/New_York", "label": "New York"},
+    ],
+}
 
 # FT palettes: light = salmon/ink/claret/teal; dark = ink ground, salmon text.
 PALETTES = {
-    "light": {"bg": "48;2;255;241;229", "ink": "38;2;51;48;46",
-              "claret": "38;2;153;15;61", "teal": "38;2;13;118;128"},
-    "dark": {"bg": "48;2;26;24;23", "ink": "38;2;242;232;221",
-             "claret": "38;2;229;107;140", "teal": "38;2;77;182;192"},
+    "light": {
+        "bg": "48;2;255;241;229",
+        "ink": "38;2;51;48;46",
+        "claret": "38;2;153;15;61",
+        "teal": "38;2;13;118;128",
+    },
+    "dark": {
+        "bg": "48;2;26;24;23",
+        "ink": "38;2;242;232;221",
+        "claret": "38;2;229;107;140",
+        "teal": "38;2;77;182;192",
+    },
 }
 
 TMUX_PALETTES = {
-    "light": {"bg": "#fff1e5", "ink": "#33302e",
-              "claret": "#990f3d", "teal": "#0d7680"},
-    "dark": {"bg": "#1a1817", "ink": "#f2e8dd",
-             "claret": "#e56b8c", "teal": "#4db6c0"},
+    "light": {
+        "bg": "#fff1e5",
+        "ink": "#33302e",
+        "claret": "#990f3d",
+        "teal": "#0d7680",
+    },
+    "dark": {
+        "bg": "#1a1817",
+        "ink": "#f2e8dd",
+        "claret": "#e56b8c",
+        "teal": "#4db6c0",
+    },
 }
 
 
@@ -47,10 +82,40 @@ def config_path():
     return os.path.join(base, "world-clock", "config.json")
 
 
+def _strip_controls(text):
+    return "".join(ch for ch in str(text) if not (ord(ch) < 32 or 0x7F <= ord(ch) <= 0x9F))
+
+
+def _sanitize_label(label, fallback):
+    cleaned = _strip_controls(label).strip() if label is not None else ""
+    if not cleaned:
+        cleaned = _strip_controls(fallback).strip()
+    return cleaned[:24]
+
+
+def _escape_tmux(text):
+    return text.replace("#", "##")
+
+
+def parse_zone_spec(spec):
+    if "=" in spec:
+        zone_name, label = spec.split("=", 1)
+    else:
+        zone_name, label = spec, ""
+    zone_name = zone_name.strip()
+    if not zone_name:
+        raise ValueError(f"empty time zone in {spec!r}")
+    try:
+        ZoneInfo(zone_name)
+    except (KeyError, TypeError, ValueError, ZoneInfoNotFoundError) as exc:
+        raise ValueError(f"unknown time zone: {zone_name!r}") from exc
+    return {"zone": zone_name, "label": _sanitize_label(label, zone_name)}
+
+
 def load_config(path=None):
     path = path or config_path()
     try:
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             raw = json.load(f)
         if not isinstance(raw, dict):
             raw = {}
@@ -66,28 +131,88 @@ def load_config(path=None):
             zone_name = z.get("zone")
             if not isinstance(zone_name, str) or not zone_name.strip():
                 continue
+            zone_name = zone_name.strip()
             try:
                 ZoneInfo(zone_name)
                 zones.append({
                     "zone": zone_name,
-                    "label": str(z.get("label") or zone_name)[:24],
+                    "label": _sanitize_label(z.get("label"), zone_name),
                 })
             except (KeyError, TypeError, ValueError, ZoneInfoNotFoundError):
                 pass
     cfg["zones"] = zones or default_zones()
-    cfg["hour12"] = bool(cfg.get("hour12", False))
-    cfg["showSeconds"] = bool(cfg.get("showSeconds", False))
+    cfg["hour12"] = cfg["hour12"] if isinstance(cfg.get("hour12"), bool) else DEFAULTS["hour12"]
+    cfg["showSeconds"] = (
+        cfg["showSeconds"] if isinstance(cfg.get("showSeconds"), bool) else DEFAULTS["showSeconds"]
+    )
     if cfg.get("theme") not in ("auto", "light", "dark"):
         cfg["theme"] = "auto"
     return cfg
+
+
+def validate_config(path=None):
+    path = path or config_path()
+    if not os.path.exists(path):
+        return False, [f"Config file not found: {path}"]
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        return False, [f"Failed to read {path}: {exc}"]
+    if not isinstance(raw, dict):
+        return False, [f"Config root must be a JSON object in {path}"]
+    errors = []
+    for key in ("hour12", "showSeconds"):
+        if key in raw and not isinstance(raw[key], bool):
+            errors.append(f"'{key}' must be a boolean (got {type(raw[key]).__name__})")
+    if "theme" in raw and raw["theme"] not in ("auto", "light", "dark"):
+        errors.append(f"'theme' must be 'auto', 'light', or 'dark' (got {raw['theme']!r})")
+    if "zones" in raw:
+        raw_zones = raw["zones"]
+        if not isinstance(raw_zones, list) or not raw_zones:
+            errors.append("'zones' must be a non-empty list")
+        else:
+            for idx, item in enumerate(raw_zones):
+                if not isinstance(item, dict):
+                    errors.append(f"zones[{idx}] must be an object")
+                    continue
+                zname = item.get("zone")
+                if not isinstance(zname, str) or not zname.strip():
+                    errors.append(f"zones[{idx}].zone must be a non-empty IANA zone string")
+                    continue
+                zname = zname.strip()
+                try:
+                    ZoneInfo(zname)
+                except (KeyError, TypeError, ValueError, ZoneInfoNotFoundError):
+                    errors.append(f"zones[{idx}].zone is not a valid IANA time zone: {zname!r}")
+    if errors:
+        return False, errors
+    cfg = load_config(path)
+    return True, [
+        f"OK: {path} ({len(cfg['zones'])} zones, theme={cfg['theme']}, "
+        f"hour12={cfg['hour12']}, showSeconds={cfg['showSeconds']})"
+    ]
+
+
+def apply_overrides(cfg, overrides=None):
+    if not overrides:
+        return cfg
+    merged = {**cfg, "zones": [dict(z) for z in cfg["zones"]]}
+    for key in ("theme", "hour12", "showSeconds", "zones"):
+        if overrides.get(key) is not None:
+            merged[key] = overrides[key]
+    return merged
 
 
 def resolve_theme(cfg):
     if cfg["theme"] in ("light", "dark"):
         return cfg["theme"]
     parts = os.environ.get("COLORFGBG", "").split(";")
-    if parts and parts[-1].isdigit() and int(parts[-1]) >= 7:
-        return "light"
+    bg_str = parts[-1].strip() if parts else ""
+    if bg_str.isdigit():
+        bg = int(bg_str)
+        if bg == 7 or bg >= 9:
+            return "light"
     return "dark"  # Herdr/tmux review panes are dark by default
 
 
@@ -98,17 +223,24 @@ def clocks(now, cfg):
         pattern = "%I:%M" if cfg["hour12"] else "%H:%M"
         if cfg["showSeconds"]:
             pattern += ":%S"
-        text = local.strftime(pattern) + (local.strftime(" %p") if cfg["hour12"] else "")
-        out.append({"label": z["label"], "zone": z["zone"], "time": text,
-                    "day": local.strftime("%a %d %b"),
-                    "offset": "UTC" + local.strftime("%z")[:3] + ":" + local.strftime("%z")[3:],
-                    "daytime": 7 <= local.hour < 19})
+        suffix = (" AM" if local.hour < 12 else " PM") if cfg["hour12"] else ""
+        text = local.strftime(pattern) + suffix
+        zoff = local.strftime("%z")
+        offset = f"UTC{zoff[:3]}:{zoff[3:]}" if len(zoff) >= 5 else "UTC"
+        out.append({
+            "label": z["label"],
+            "zone": z["zone"],
+            "time": text,
+            "day": local.strftime("%a %d %b"),
+            "offset": offset,
+            "daytime": 7 <= local.hour < 19,
+        })
     return out
 
 
 def line(now=None, cfg=None, colour=True, fmt="ansi"):
     cfg = cfg or load_config()
-    now = now or datetime.now(tz=ZoneInfo("UTC"))
+    now = now or datetime.now(timezone.utc)
     cs = clocks(now, cfg)
     if not colour or fmt == "plain" or (fmt == "ansi" and os.environ.get("NO_COLOR")):
         return "  ·  ".join(f'{c["label"]} {c["time"]}' for c in cs)
@@ -118,68 +250,222 @@ def line(now=None, cfg=None, colour=True, fmt="ansi"):
         seg = []
         for c in cs:
             accent = p["claret"] if c["daytime"] else p["teal"]
-            seg.append(f'#[bg={p["bg"]},fg={p["ink"]}] {c["label"]} '
-                       f'#[fg={accent}]{c["time"]}#[fg={p["ink"]}] ')
+            label = _escape_tmux(c["label"])
+            seg.append(f' {label} #[fg={accent}]{c["time"]}#[fg={p["ink"]}] ')
         return f'#[bg={p["bg"]},fg={p["ink"]}]' + "·".join(seg) + "#[default]"
     p = PALETTES[theme]
     seg = []
     for c in cs:
         accent = p["claret"] if c["daytime"] else p["teal"]
-        seg.append(f'\x1b[{p["bg"]};{p["ink"]}m {c["label"]} '
-                   f'\x1b[{accent}m{c["time"]}\x1b[{p["ink"]}m ')
-    return "\x1b[" + p["bg"] + "m" + "·".join(seg) + "\x1b[0m"
+        seg.append(f' {c["label"]} \x1b[{accent}m{c["time"]}\x1b[{p["ink"]}m ')
+    return f'\x1b[{p["bg"]};{p["ink"]}m' + "·".join(seg) + "\x1b[0m"
 
 
-def watch(interval=1):
-    interval = max(0.25, float(interval))
+def _parse_interval(value):
+    try:
+        interval = float(value)
+    except (TypeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError(f"invalid watch interval: {value!r}") from exc
+    if not math.isfinite(interval) or interval <= 0:
+        raise argparse.ArgumentTypeError(
+            f"watch interval must be a finite positive number (got {value!r})"
+        )
+    return interval
+
+
+def _display_width(text):
+    width = 0
+    for ch in text:
+        if unicodedata.category(ch) in ("Mn", "Me", "Cf"):
+            continue
+        width += 2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1
+    return width
+
+
+def _render_watch_frame(now, cfg, colour=True, cols=None):
+    cs = clocks(now, cfg)
+    pad = max((_display_width(c["label"]) for c in cs), default=12)
+    if cols is None:
+        cols = shutil.get_terminal_size(fallback=(80, 24)).columns
+    max_time = max((_display_width(c["time"]) for c in cs), default=5)
+    max_day = max((_display_width(c["day"]) for c in cs), default=10)
+    max_offset = max((_display_width(c["offset"]) for c in cs), default=9)
+    use_colour = colour and not os.environ.get("NO_COLOR")
+    # 1 leading space + label + 1 space + time (+ 1 trailing space in coloured mode)
+    base_width = 1 + pad + 1 + max_time + (1 if use_colour else 0)
+    show_day = cols >= base_width + 2 + max_day
+    show_offset = show_day and cols >= base_width + 2 + max_day + 2 + max_offset
+    if not use_colour:
+        rows = ["World Clock"]
+        for c in cs:
+            spaces = " " * (pad - _display_width(c["label"]))
+            tail = ""
+            if show_day:
+                tail += f'  {c["day"]}'
+            if show_offset:
+                tail += f'  {c["offset"]}'
+            rows.append(f' {c["label"]}{spaces} {c["time"]}{tail}')
+        return rows
+    p = PALETTES[resolve_theme(cfg)]
+    rows = [f'\x1b[{p["bg"]};{p["ink"]}m World Clock \x1b[0m']
+    for c in cs:
+        accent = p["claret"] if c["daytime"] else p["teal"]
+        spaces = " " * (pad - _display_width(c["label"]))
+        tail = ""
+        if show_day:
+            tail += f'  {c["day"]}'
+        if show_offset:
+            tail += f'  {c["offset"]}'
+        rows.append(
+            f'\x1b[{p["bg"]};{p["ink"]}m {c["label"]}{spaces} '
+            f'\x1b[{accent}m{c["time"]}\x1b[{p["ink"]}m{tail} \x1b[0m'
+        )
+    return rows
+
+
+def _format_watch_screen(rows, cols):
+    lines = []
+    for row in rows:
+        vis_width = _display_width(re.sub(r"\x1b\[[0-9;]*m", "", row))
+        needs_el = cols <= 0 or vis_width == 0 or (vis_width % cols != 0)
+        lines.append(row + ("\x1b[K" if needs_el else ""))
+    return "\x1b[H" + "\n".join(lines) + "\n\x1b[J"
+
+
+def watch(interval=1, cfg_path=None, overrides=None, colour=True):
+    interval = float(interval)
+    if not math.isfinite(interval) or interval <= 0:
+        raise ValueError(f"watch interval must be a finite positive number (got {interval!r})")
+    interval = max(0.25, interval)
+
+    prev_sigterm = signal.getsignal(signal.SIGTERM)
+
+    def _handle_sigterm(_signum, _frame):
+        raise SystemExit(0)
+
+    signal.signal(signal.SIGTERM, _handle_sigterm)
     sys.stdout.write("\x1b[?25l")
     sys.stdout.flush()
     try:
         while True:
-            cfg = load_config()
-            now = datetime.now(tz=ZoneInfo("UTC"))
-            cs = clocks(now, cfg)
-            pad = max((len(c["label"]) for c in cs), default=12)
-            p = PALETTES[resolve_theme(cfg)]
-            rows = [f'\x1b[{p["bg"]};{p["ink"]}m World Clock \x1b[0m']
-            for c in cs:
-                accent = p["claret"] if c["daytime"] else p["teal"]
-                rows.append(f'\x1b[{p["bg"]};{p["ink"]}m {c["label"]:<{pad}} '
-                            f'\x1b[{accent}m{c["time"]}\x1b[{p["ink"]}m  {c["day"]} \x1b[0m')
-            sys.stdout.write("\x1b[H\x1b[2J" + "\n".join(rows) + "\n")
+            cfg = apply_overrides(load_config(cfg_path), overrides)
+            now = datetime.now(timezone.utc)
+            cols = shutil.get_terminal_size(fallback=(80, 24)).columns
+            rows = _render_watch_frame(now, cfg, colour=colour, cols=cols)
+            frame = _format_watch_screen(rows, cols)
+            sys.stdout.write(frame)
             sys.stdout.flush()
             time.sleep(interval)
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, SystemExit):
         pass
     finally:
+        signal.signal(signal.SIGTERM, prev_sigterm)
         sys.stdout.write("\x1b[?25h\x1b[0m")
         sys.stdout.flush()
 
 
-if __name__ == "__main__":
-    args = sys.argv[1:]
-    if args in (["-h"], ["--help"]):
-        print(__doc__)
-    elif args in (["-v"], ["--version"]):
-        print(f"world-clock {VERSION}")
-    elif args in (["--plain"], ["--no-color"], ["--no-colour"]):
-        print(line(colour=False, fmt="plain"))
-    elif args == ["--tmux"]:
-        print(line(colour=True, fmt="tmux"))
-    elif args == ["--json"]:
-        cfg = load_config()
-        now = datetime.now(tz=ZoneInfo("UTC"))
-        print(json.dumps({"theme": resolve_theme(cfg), "clocks": clocks(now, cfg)}))
-    elif args[:1] == ["--watch"]:
-        if len(args) > 1:
-            try:
-                interval = float(args[1])
-            except ValueError:
-                sys.exit(f"world-clock: invalid watch interval: {args[1]!r}")
-        else:
-            interval = 1
-        watch(interval)
-    elif args in ([], ["--colour"], ["--color"]):
-        print(line())
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="world-clock",
+        description="World Clock for Pi Swarm / Herdr / tmux.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Config: $XDG_CONFIG_HOME/world-clock/config.json (or ~/.config/...)\n"
+            "Defaults: Bangalore (Asia/Kolkata), Dublin (Europe/Dublin), New York (America/New_York).\n"
+            "Theme auto: dark unless COLORFGBG background is light. Respects NO_COLOR."
+        ),
+    )
+    parser.add_argument("-v", "--version", action="version", version=f"world-clock {VERSION}")
+    parser.add_argument("--colour", "--color", dest="colour", action="store_true",
+                        help="ANSI coloured one-liner (default)")
+    parser.add_argument("--plain", "--no-color", "--no-colour", dest="plain", action="store_true",
+                        help="uncoloured one-liner (or uncoloured --watch)")
+    parser.add_argument("--tmux", action="store_true",
+                        help="tmux #[bg=...,fg=...] status-right format")
+    parser.add_argument("--json", dest="as_json", action="store_true",
+                        help="JSON snapshot")
+    parser.add_argument("--watch", nargs="?", const=1.0, default=None, type=_parse_interval,
+                        metavar="SECS", help="standalone terminal clock, refreshes (default 1s)")
+    parser.add_argument("--check-config", action="store_true",
+                        help="validate config file and exit")
+    parser.add_argument("--config", metavar="PATH",
+                        help="path to config JSON file")
+    parser.add_argument("--theme", choices=("auto", "light", "dark"),
+                        help="override theme (auto|light|dark)")
+    hour_group = parser.add_mutually_exclusive_group()
+    hour_group.add_argument("--12h", dest="hour12", action="store_const", const=True,
+                            help="use 12-hour clock")
+    hour_group.add_argument("--24h", dest="hour12", action="store_const", const=False,
+                            help="use 24-hour clock")
+    sec_group = parser.add_mutually_exclusive_group()
+    sec_group.add_argument("--seconds", dest="show_seconds", action="store_const", const=True,
+                           help="show seconds")
+    sec_group.add_argument("--no-seconds", dest="show_seconds", action="store_const", const=False,
+                           help="hide seconds")
+    parser.add_argument("--zone", dest="zones", action="append", metavar="IANA[=LABEL]",
+                        help="override zones (repeatable, e.g. --zone Asia/Tokyo=Tokyo)")
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.check_config:
+        ok, messages = validate_config(args.config)
+        stream = sys.stdout if ok else sys.stderr
+        for msg in messages:
+            print(msg, file=stream)
+        return 0 if ok else 1
+
+    # Reject conflicting output modes
+    modes = [
+        name for name, active in (
+            ("--tmux", args.tmux),
+            ("--json", args.as_json),
+            ("--watch", args.watch is not None),
+        ) if active
+    ]
+    if len(modes) > 1:
+        parser.error(f"cannot combine {' and '.join(modes)}")
+    if args.plain and (args.tmux or args.as_json):
+        parser.error("--plain cannot be combined with --tmux or --json")
+    if args.colour and (args.plain or args.as_json):
+        parser.error("--colour cannot be combined with --plain or --json")
+
+    overrides = {}
+    if args.theme is not None:
+        overrides["theme"] = args.theme
+    if args.hour12 is not None:
+        overrides["hour12"] = args.hour12
+    if args.show_seconds is not None:
+        overrides["showSeconds"] = args.show_seconds
+    if args.zones:
+        try:
+            overrides["zones"] = [parse_zone_spec(z) for z in args.zones]
+        except ValueError as exc:
+            parser.error(str(exc))
+
+    if args.watch is not None:
+        watch(args.watch, cfg_path=args.config, overrides=overrides, colour=not args.plain)
+        return 0
+
+    cfg = apply_overrides(load_config(args.config), overrides)
+    now = datetime.now(timezone.utc)
+    if args.as_json:
+        print(json.dumps({
+            "utc": now.isoformat(),
+            "theme": resolve_theme(cfg),
+            "clocks": clocks(now, cfg),
+        }))
+    elif args.tmux:
+        print(line(now=now, cfg=cfg, colour=True, fmt="tmux"))
+    elif args.plain:
+        print(line(now=now, cfg=cfg, colour=False, fmt="plain"))
     else:
-        sys.exit(__doc__)
+        print(line(now=now, cfg=cfg, colour=True, fmt="ansi"))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

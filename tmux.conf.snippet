@@ -3,11 +3,12 @@
 # Install first:
 #   mkdir -p ~/.local/bin ~/.config/world-clock
 #   cp world-clock ~/.local/bin/ && chmod +x ~/.local/bin/world-clock
-#   cp config.default.json ~/.config/world-clock/config.json
+#   [ -f ~/.config/world-clock/config.json ] || cp config.default.json ~/.config/world-clock/config.json
 set -g status-interval 5
-set -g status-right-length 80
+set -g status-right-length 100
 # FT salmon ground in light terminals; script picks dark palette via
 # theme config / COLORFGBG. Use --plain if you prefer unstyled text.
-set -g status-right '#(~/.local/bin/world-clock --tmux) #[fg=#990f3d]%a %d %b'
+# Note: #e56b8c matches the dark FT claret; use #990f3d on light status bars.
+set -g status-right '#(~/.local/bin/world-clock --tmux) #[fg=#e56b8c]%a %d %b'
 # Standalone pane (Herdr split / tmux pane):
 #   ~/.local/bin/world-clock --watch
