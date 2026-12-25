@@ -1,13 +1,32 @@
 # World Clock for Herdr / Pi Swarm
 
-Terminal clock: coloured one-liner, --plain Herdr status, --watch pane, tmux snippet.
+Terminal clock: ANSI coloured one-liner, `--tmux` status-bar format, `--plain` Herdr status, `--json` snapshot, and `--watch` standalone pane. Python 3 stdlib only; no telemetry, no network.
 
-Defaults: **Bangalore** (Asia/Kolkata), **Dublin** (Europe/Dublin), **New York** (America/New_York; Toronto America/Toronto one-click swap). Fully configurable: add/remove/reorder zones, custom labels, 12/24-hour, seconds, `theme: auto|light|dark`.
+Defaults: **Bangalore** (`Asia/Kolkata`), **Dublin** (`Europe/Dublin`), **New York** (`America/New_York`; Toronto `America/Toronto` also supported via config or `--zone`). Fully configurable: add/remove/reorder zones, custom labels, 12/24-hour, seconds, `theme: auto|light|dark`.
 
-Financial Times look: salmon #fff1e5, ink, claret day / teal night, serif; proper dark variant.
+Financial Times palette: light (salmon `#fff1e5`, ink `#33302e`, claret `#990f3d` day / teal `#0d7680` night) and dark (`#1a1817` ground, `#f2e8dd` text, `#e56b8c` day / `#4db6c0` night). Respects `NO_COLOR` and `COLORFGBG`.
 
 ## Install / try
-Copy world-clock to PATH, paste tmux.conf.snippet. Tests: python3 -m unittest discover -s tests.
+```sh
+mkdir -p ~/.local/bin ~/.config/world-clock
+cp world-clock ~/.local/bin/ && chmod +x ~/.local/bin/world-clock
+cp config.default.json ~/.config/world-clock/config.json
+```
+Paste `tmux.conf.snippet` into `~/.tmux.conf` for tmux / Herdr status bars.
+
+## Usage
+- `world-clock` — ANSI coloured one-liner
+- `world-clock --tmux` — tmux `#[bg=...,fg=...]` format
+- `world-clock --plain` (or `--no-color`) — unstyled one-liner
+- `world-clock --json` — JSON snapshot (`utc`, `theme`, `clocks`)
+- `world-clock --watch [secs]` — live terminal pane (default 1s; respects `NO_COLOR` and `--plain`)
+- `world-clock --check-config` — validate config JSON and IANA zones
+- Runtime overrides: `--config PATH`, `--theme auto|light|dark`, `--12h`/`--24h`, `--seconds`/`--no-seconds`, `--zone IANA[=LABEL]` (repeatable)
+
+## Tests
+```sh
+python3 -m unittest discover -s tests -v
+```
 
 ## Configure
 See [docs/configure.md](docs/configure.md) and [wiki draft](docs/wiki/Configure.md).
