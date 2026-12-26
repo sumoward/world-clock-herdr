@@ -13,7 +13,16 @@ mkdir -p "$HOME/.local/bin" "$config_dir"
 cp world-clock ~/.local/bin/ && chmod +x ~/.local/bin/world-clock
 [ -e "$config_dir/config.json" ] || [ -L "$config_dir/config.json" ] || cp config.default.json "$config_dir/config.json"
 ```
-For a tmux status bar, add [`tmux.conf.snippet`](tmux.conf.snippet) to `~/.tmux.conf`. For a Herdr status command that expects text, use `~/.local/bin/world-clock --plain`. Run `~/.local/bin/world-clock --watch` in a Herdr split or tmux pane for a standalone clock. See the [install guide](docs/install.md).
+For Herdr's tab bar (verified on Herdr 0.9.5), add this to `~/.config/herdr/config.toml`. If you already have a `[ui]` table or a `tab_bar_right` list, add the clock entry there instead of duplicating it.
+
+```toml
+[ui]
+tab_bar_right = [
+  { type = "command", command = "~/.local/bin/world-clock --plain", interval_seconds = 5, timeout_seconds = 2 },
+]
+```
+
+Start Herdr or reload its configuration with `herdr server reload-config`. For a tmux status bar, add [`tmux.conf.snippet`](tmux.conf.snippet) to `~/.tmux.conf`. Run `~/.local/bin/world-clock --watch` in a Herdr split or tmux pane for a standalone clock. See the [install guide](docs/install.md).
 
 ## Usage
 - `world-clock` — ANSI coloured one-liner

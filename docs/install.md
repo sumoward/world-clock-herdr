@@ -14,6 +14,20 @@ cp world-clock ~/.local/bin/ && chmod +x ~/.local/bin/world-clock
 
 The copy step leaves an existing config alone. A config file is optional for normal use; see [Configure](configure.md) for how the defaults work.
 
-- **Herdr text status:** use `~/.local/bin/world-clock --plain` as the status command.
+## Herdr tab bar
+
+Add this to `~/.config/herdr/config.toml` (or `$XDG_CONFIG_HOME/herdr/config.toml` if set). This was verified on Herdr 0.9.5.
+
+```toml
+[ui]
+tab_bar_right = [
+  { type = "command", command = "~/.local/bin/world-clock --plain", interval_seconds = 5, timeout_seconds = 2 },
+]
+```
+
+If the file already has a `[ui]` section, put `tab_bar_right` in it; if the list already exists, append just the clock entry. Start Herdr, or run `herdr server reload-config` in the running session. The clock appears on the right of the desktop tab bar when there's enough room.
+
+## Other ways to display the clock
+
 - **tmux status bar:** add [`tmux.conf.snippet`](../tmux.conf.snippet) to `~/.tmux.conf`. It calls `world-clock --tmux` for tmux's native status styling.
-- **Standalone clock:** run `~/.local/bin/world-clock --watch` in a Herdr split, tmux pane or terminal. It refreshes every second by default; try `~/.local/bin/world-clock --watch 2 --plain` for a two-second refresh without colour. The local date and UTC offset appear when there is room. Press Ctrl+C to stop.
+- **Standalone clock:** run `~/.local/bin/world-clock --watch` in a Herdr split, tmux pane or terminal. It refreshes every second by default; try `~/.local/bin/world-clock --watch 2 --plain` for a two-second refresh without colour. The local date and UTC offset appear when there is room. Press Ctrl+C to stop and return to the previous pane contents, even in plain mode. Redirected output writes plain snapshots instead of redrawing the screen.

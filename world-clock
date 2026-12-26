@@ -338,21 +338,23 @@ def watch(interval=1, cfg_path=None, overrides=None, colour=True):
         raise ValueError(f"watch interval must be a finite positive number (got {interval!r})")
     interval = max(0.25, interval)
 
+    interactive = sys.stdout.isatty()
     prev_sigterm = signal.getsignal(signal.SIGTERM)
 
     def _handle_sigterm(_signum, _frame):
         raise SystemExit(0)
 
     signal.signal(signal.SIGTERM, _handle_sigterm)
-    sys.stdout.write("\x1b[?25l")
-    sys.stdout.flush()
     try:
+        if interactive:
+            sys.stdout.write("\x1b[?1049h\x1b[?25l")
+            sys.stdout.flush()
         while True:
             cfg = apply_overrides(load_config(cfg_path), overrides)
             now = datetime.now(timezone.utc)
             cols = shutil.get_terminal_size(fallback=(80, 24)).columns
-            rows = _render_watch_frame(now, cfg, colour=colour, cols=cols)
-            frame = _format_watch_screen(rows, cols)
+            rows = _render_watch_frame(now, cfg, colour=colour and interactive, cols=cols)
+            frame = _format_watch_screen(rows, cols) if interactive else "\n".join(rows) + "\n"
             sys.stdout.write(frame)
             sys.stdout.flush()
             time.sleep(interval)
@@ -360,8 +362,9 @@ def watch(interval=1, cfg_path=None, overrides=None, colour=True):
         pass
     finally:
         signal.signal(signal.SIGTERM, prev_sigterm)
-        sys.stdout.write("\x1b[?25h\x1b[0m")
-        sys.stdout.flush()
+        if interactive:
+            sys.stdout.write("\x1b[0m\x1b[?1049l\x1b[?25h")
+            sys.stdout.flush()
 
 
 def build_parser():
