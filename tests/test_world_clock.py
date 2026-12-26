@@ -208,6 +208,38 @@ class TestHerdrClock(unittest.TestCase):
         self.assertIn("\x1b[?1049l", buf2.getvalue())
         self.assertEqual(signal.getsignal(signal.SIGTERM), orig_handler)
 
+    @unittest.skipUnless(hasattr(signal, "SIGTSTP"), "requires job control")
+    def test_watch_restores_terminal_on_suspend_and_resume(self):
+        buf = io.StringIO()
+        signum = signal.SIGTSTP
+        original_handler = signal.getsignal(signum)
+        enter = "\x1b[?1049h\x1b[?25l"
+        leave = "\x1b[0m\x1b[?1049l\x1b[?25h"
+
+        def stop_process(pid, sent_signal):
+            self.assertEqual((pid, sent_signal), (os.getpid(), signum))
+            self.assertIs(signal.getsignal(signum), signal.SIG_DFL)
+            self.assertTrue(buf.getvalue().endswith(leave))
+
+        def suspend(_interval):
+            handler = signal.getsignal(signum)
+            handler(signum, None)
+            self.assertIs(signal.getsignal(signum), handler)
+            self.assertTrue(buf.getvalue().endswith(leave + enter))
+            raise KeyboardInterrupt
+
+        with (
+            mock.patch.object(buf, "isatty", return_value=True),
+            mock.patch.object(wc.os, "kill", side_effect=stop_process) as kill,
+            mock.patch.object(wc.time, "sleep", side_effect=suspend),
+            redirect_stdout(buf),
+        ):
+            wc.watch(cfg_path=str(DEFAULT_CONFIG), colour=False)
+        kill.assert_called_once()
+        self.assertTrue(buf.getvalue().startswith(enter))
+        self.assertTrue(buf.getvalue().endswith(leave + enter + leave))
+        self.assertIs(signal.getsignal(signum), original_handler)
+
     def test_watch_restores_terminal_on_error(self):
         buf = io.StringIO()
         with (

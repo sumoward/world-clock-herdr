@@ -31,3 +31,5 @@ If the file already has a `[ui]` section, put `tab_bar_right` in it; if the list
 
 - **tmux status bar:** add [`tmux.conf.snippet`](../tmux.conf.snippet) to `~/.tmux.conf`. It calls `world-clock --tmux` for tmux's native status styling.
 - **Standalone clock:** run `~/.local/bin/world-clock --watch` in a Herdr split, tmux pane or terminal. It refreshes every second by default; try `~/.local/bin/world-clock --watch 2 --plain` for a two-second refresh without colour. The local date and UTC offset appear when there is room. Press Ctrl+C to stop and return to the previous pane contents, even in plain mode. Redirected output writes plain snapshots instead of redrawing the screen.
+
+In a shell with job control, Ctrl+Z returns you to the shell without losing its output; run `fg` to resume the clock.
