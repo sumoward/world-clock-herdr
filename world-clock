@@ -338,21 +338,41 @@ def watch(interval=1, cfg_path=None, overrides=None, colour=True):
         raise ValueError(f"watch interval must be a finite positive number (got {interval!r})")
     interval = max(0.25, interval)
 
+    interactive = sys.stdout.isatty()
     prev_sigterm = signal.getsignal(signal.SIGTERM)
+    sigtstp = getattr(signal, "SIGTSTP", None) if interactive else None
+    prev_sigtstp = signal.getsignal(sigtstp) if sigtstp is not None else None
 
     def _handle_sigterm(_signum, _frame):
         raise SystemExit(0)
 
+    def _enter_screen():
+        sys.stdout.write("\x1b[?1049h\x1b[?25l")
+        sys.stdout.flush()
+
+    def _leave_screen():
+        sys.stdout.write("\x1b[0m\x1b[?1049l\x1b[?25h")
+        sys.stdout.flush()
+
+    def _handle_sigtstp(signum, _frame):
+        _leave_screen()
+        signal.signal(signum, signal.SIG_DFL)
+        os.kill(os.getpid(), signum)
+        signal.signal(signum, _handle_sigtstp)
+        _enter_screen()
+
     signal.signal(signal.SIGTERM, _handle_sigterm)
-    sys.stdout.write("\x1b[?25l")
-    sys.stdout.flush()
     try:
+        if sigtstp is not None:
+            signal.signal(sigtstp, _handle_sigtstp)
+        if interactive:
+            _enter_screen()
         while True:
             cfg = apply_overrides(load_config(cfg_path), overrides)
             now = datetime.now(timezone.utc)
             cols = shutil.get_terminal_size(fallback=(80, 24)).columns
-            rows = _render_watch_frame(now, cfg, colour=colour, cols=cols)
-            frame = _format_watch_screen(rows, cols)
+            rows = _render_watch_frame(now, cfg, colour=colour and interactive, cols=cols)
+            frame = _format_watch_screen(rows, cols) if interactive else "\n".join(rows) + "\n"
             sys.stdout.write(frame)
             sys.stdout.flush()
             time.sleep(interval)
@@ -360,8 +380,10 @@ def watch(interval=1, cfg_path=None, overrides=None, colour=True):
         pass
     finally:
         signal.signal(signal.SIGTERM, prev_sigterm)
-        sys.stdout.write("\x1b[?25h\x1b[0m")
-        sys.stdout.flush()
+        if sigtstp is not None:
+            signal.signal(sigtstp, prev_sigtstp)
+        if interactive:
+            _leave_screen()
 
 
 def build_parser():

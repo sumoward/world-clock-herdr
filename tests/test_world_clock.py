@@ -175,6 +175,7 @@ class TestHerdrClock(unittest.TestCase):
     def test_watch_no_color_flicker_free_and_sigterm(self):
         buf = io.StringIO()
         with (
+            mock.patch.object(buf, "isatty", return_value=True),
             mock.patch.dict(os.environ, {"NO_COLOR": "1"}),
             mock.patch.object(wc.time, "sleep", side_effect=KeyboardInterrupt),
             redirect_stdout(buf),
@@ -186,6 +187,8 @@ class TestHerdrClock(unittest.TestCase):
         self.assertNotIn("\x1b[2J", out)
         self.assertIn("\x1b[K", out)
         self.assertNotIn("48;2;", out)
+        self.assertTrue(out.startswith("\x1b[?1049h\x1b[?25l\x1b[H"))
+        self.assertTrue(out.endswith("\x1b[0m\x1b[?1049l\x1b[?25h"))
 
         # SIGTERM restores cursor cleanly
         buf2 = io.StringIO()
@@ -195,12 +198,70 @@ class TestHerdrClock(unittest.TestCase):
             os.kill(os.getpid(), signal.SIGTERM)
 
         with (
+            mock.patch.object(buf2, "isatty", return_value=True),
             mock.patch.object(wc.time, "sleep", side_effect=send_sigterm),
             redirect_stdout(buf2),
         ):
             wc.watch(1.0, cfg_path=str(DEFAULT_CONFIG), colour=False)
         self.assertIn("\x1b[?25h", buf2.getvalue())
+        self.assertIn("\x1b[?1049h", buf2.getvalue())
+        self.assertIn("\x1b[?1049l", buf2.getvalue())
         self.assertEqual(signal.getsignal(signal.SIGTERM), orig_handler)
+
+    @unittest.skipUnless(hasattr(signal, "SIGTSTP"), "requires job control")
+    def test_watch_restores_terminal_on_suspend_and_resume(self):
+        buf = io.StringIO()
+        signum = signal.SIGTSTP
+        original_handler = signal.getsignal(signum)
+        enter = "\x1b[?1049h\x1b[?25l"
+        leave = "\x1b[0m\x1b[?1049l\x1b[?25h"
+
+        def stop_process(pid, sent_signal):
+            self.assertEqual((pid, sent_signal), (os.getpid(), signum))
+            self.assertIs(signal.getsignal(signum), signal.SIG_DFL)
+            self.assertTrue(buf.getvalue().endswith(leave))
+
+        def suspend(_interval):
+            handler = signal.getsignal(signum)
+            handler(signum, None)
+            self.assertIs(signal.getsignal(signum), handler)
+            self.assertTrue(buf.getvalue().endswith(leave + enter))
+            raise KeyboardInterrupt
+
+        with (
+            mock.patch.object(buf, "isatty", return_value=True),
+            mock.patch.object(wc.os, "kill", side_effect=stop_process) as kill,
+            mock.patch.object(wc.time, "sleep", side_effect=suspend),
+            redirect_stdout(buf),
+        ):
+            wc.watch(cfg_path=str(DEFAULT_CONFIG), colour=False)
+        kill.assert_called_once()
+        self.assertTrue(buf.getvalue().startswith(enter))
+        self.assertTrue(buf.getvalue().endswith(leave + enter + leave))
+        self.assertIs(signal.getsignal(signum), original_handler)
+
+    def test_watch_restores_terminal_on_error(self):
+        buf = io.StringIO()
+        with (
+            mock.patch.object(buf, "isatty", return_value=True),
+            mock.patch.object(wc, "load_config", side_effect=RuntimeError("render failed")),
+            redirect_stdout(buf),
+            self.assertRaisesRegex(RuntimeError, "render failed"),
+        ):
+            wc.watch()
+        self.assertEqual(buf.getvalue(), "\x1b[?1049h\x1b[?25l\x1b[0m\x1b[?1049l\x1b[?25h")
+
+    def test_watch_redirected_output_has_no_terminal_escapes(self):
+        buf = io.StringIO()
+        with (
+            mock.patch.object(wc.time, "sleep", side_effect=KeyboardInterrupt),
+            redirect_stdout(buf),
+        ):
+            wc.watch(cfg_path=str(DEFAULT_CONFIG))
+        out = buf.getvalue()
+        self.assertTrue(out.startswith("World Clock\n"))
+        self.assertIn("Bangalore", out)
+        self.assertNotIn("\x1b", out)
 
     def test_watch_responsive_columns(self):
         noon = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
