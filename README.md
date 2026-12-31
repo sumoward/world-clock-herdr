@@ -45,4 +45,5 @@ See the [configuration guide](docs/configure.md) for examples, defaults, and how
 See the [GitHub release guide](docs/publish.md). There is no external marketplace.
 
 ## Licence
-MIT — see [LICENSE](LICENSE). Sibling surfaces: [JetBrains](https://github.com/sumoward/world-clock-jetbrains) · [Chrome](https://github.com/sumoward/world-clock-chrome) · [Omarchy](https://github.com/sumoward/omarchy-world-clock) · [Herdr](https://github.com/sumoward/world-clock-herdr).
+
+World Clock family: [VS Code](https://github.com/sumoward/world-clock-vscode) · [JetBrains](https://github.com/sumoward/world-clock-jetbrains) · [Herdr](https://github.com/sumoward/world-clock-herdr) · [Chrome](https://github.com/sumoward/world-clock-chrome) · [Omarchy](https://github.com/sumoward/omarchy-world-clock).
